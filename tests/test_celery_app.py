@@ -33,3 +33,17 @@ def test_run_job_decisions_task_rejects_invalid_job_id():
         with pytest.raises(ValueError):
             run_job_decisions_task.run(job_id="not-a-uuid", checks_by_request_id={})
         runner.assert_not_called()
+
+
+def test_run_job_decisions_task_rejects_invalid_request_id():
+    with patch("operations_automation_hub.celery_app.run_job_decisions") as runner:
+        with pytest.raises(ValueError):
+            run_job_decisions_task.run(job_id=str(uuid4()),
+checks_by_request_id={
+    "not-a-uuid": {
+        "inn_is_valid": True,
+        "risk_score": 85,
+        "scoring_status": ScoringStatus.DECLINED.value,
+    },
+},)
+        runner.assert_not_called()
