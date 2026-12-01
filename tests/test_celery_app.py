@@ -28,36 +28,44 @@ def test_run_job_decisions_task_restores_payload_types():
         assert checks["risk_score"] == 85
 
 
-def test_run_job_decisions_task_rejects_invalid_job_id():
+@pytest.mark.parametrize(
+    "job_id,checks_by_request_id",
+    [
+        (
+            "not-a-uuid",
+            {},
+        ),
+        (
+            str(uuid4()),
+            {
+                "not-a-uuid": {
+                    "inn_is_valid": True,
+                    "risk_score": 85,
+                    "scoring_status": ScoringStatus.DECLINED.value,
+                },
+            },
+        ),
+        (
+            str(uuid4()),
+            {
+                str(uuid4()): {
+                    "inn_is_valid": True,
+                    "risk_score": 85,
+                    "scoring_status": "UNKNOWN_STATUS",
+                },
+            },
+        ),
+    ],
+)
+def test_run_job_decisions_task_rejects_invalid_payload(
+    job_id,
+    checks_by_request_id,
+):
     with patch("operations_automation_hub.celery_app.run_job_decisions") as runner:
         with pytest.raises(ValueError):
-            run_job_decisions_task.run(job_id="not-a-uuid", checks_by_request_id={})
-        runner.assert_not_called()
+            run_job_decisions_task.run(
+                job_id=job_id,
+                checks_by_request_id=checks_by_request_id,
+            )
 
-
-def test_run_job_decisions_task_rejects_invalid_request_id():
-    with patch("operations_automation_hub.celery_app.run_job_decisions") as runner:
-        with pytest.raises(ValueError):
-            run_job_decisions_task.run(job_id=str(uuid4()),
-                                       checks_by_request_id={
-                                           "not-a-uuid": {
-                                               "inn_is_valid": True,
-                                               "risk_score": 85,
-                                               "scoring_status": ScoringStatus.DECLINED.value,
-                                           },
-                                       }, )
-        runner.assert_not_called()
-
-
-def test_run_job_decisions_task_rejects_invalid_scoring_status():
-    with patch("operations_automation_hub.celery_app.run_job_decisions") as runner:
-        with pytest.raises(ValueError):
-            run_job_decisions_task.run(job_id=str(uuid4()),
-                                       checks_by_request_id={
-                                           str(uuid4()): {
-                                               "inn_is_valid": True,
-                                               "risk_score": 85,
-                                               "scoring_status": "UNKNOWN_STATUS",
-                                           },
-                                       }, )
         runner.assert_not_called()
