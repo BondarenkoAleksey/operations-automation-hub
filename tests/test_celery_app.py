@@ -69,3 +69,35 @@ def test_run_job_decisions_task_rejects_invalid_payload(
             )
 
         runner.assert_not_called()
+
+
+
+def test_run_job_decisions_task_passes_all_requests_to_runner():
+    job_id = uuid4()
+    request_id_one = uuid4()
+    request_id_two = uuid4()
+
+    with patch("operations_automation_hub.celery_app.run_job_decisions") as runner:
+        run_job_decisions_task.run(
+            job_id=str(job_id),
+            checks_by_request_id={
+                str(request_id_one): {
+                    "inn_is_valid": True,
+                    "risk_score": 85,
+                    "scoring_status": ScoringStatus.DECLINED.value,
+                },
+                str(request_id_two): {
+                    "inn_is_valid": True,
+                    "risk_score": 20,
+                    "scoring_status": ScoringStatus.DECLINED.value,
+                },
+            },
+        )
+
+        runner.assert_called_once()
+
+        args = runner.call_args.kwargs["checks_by_request_id"]
+
+        assert set(args) == {request_id_one, request_id_two}
+        assert args[request_id_one]["risk_score"] == 85
+        assert args[request_id_two]["risk_score"] == 20
