@@ -248,6 +248,43 @@ uv run --locked python -c "from operations_automation_hub.celery_app import smok
 Вывод отправителя — ID задачи, а признак успеха — succeeded ...: 'PONG' с тем же ID в логе воркера.
 
 - Нажать Ctrl+C в терминале воркера, затем выполнить docker stop oah-redis-smoke. Из-за --rm контейнер удалится, поэтому для следующей проверки нужно снова выполнить docker run, а не docker start.
+
+### Отправка одного Job через Celery
+
+Пример предназначен только для локальной БД с синтетическими данными.
+Перед запуском подставьте UUID существующего Job и UUID заявки,
+которая принадлежит этому Job. У отправителя и воркера должен быть
+одинаковый `CELERY_BROKER_URL`, а воркер должен быть настроен на эту БД.
+
+```bash
+uv run --locked python - <<'PY'
+from operations_automation_hub.celery_app import run_job_decisions_task
+from operations_automation_hub.services.request_decision import ScoringStatus
+
+job_id = "REPLACE_WITH_JOB_UUID"
+request_id = "REPLACE_WITH_REQUEST_UUID"
+
+if job_id.startswith("REPLACE_") or request_id.startswith("REPLACE_"):
+    raise SystemExit("Сначала подставьте UUID существующих Job и заявки")
+
+task = run_job_decisions_task.delay(
+    job_id=job_id,
+    checks_by_request_id={
+        request_id: {
+            "inn_is_valid": True,
+            "risk_score": 85,
+            "scoring_status": ScoringStatus.DECLINED.value,
+        },
+    },
+)
+print(task.id)
+PY
+```
+
+Команда выводит ID задачи Celery, а не ID Job и не результат обработки.
+По этому ID найдите выполнение задачи в логе воркера. Результат обработки
+заявки проверяется отдельно в PostgreSQL.
+
 ### CSV-валидация
 
 `POST /imports/csv/validate` — проверка CSV-файла с заявками **без сохранения в базу**.
