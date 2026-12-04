@@ -1,10 +1,19 @@
+from datetime import datetime, timezone
+from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
 from operations_automation_hub.celery_app import run_job_decisions_task
-from operations_automation_hub.services.request_decision import ScoringStatus
+from operations_automation_hub.database import SessionLocal
+from operations_automation_hub.models.job import JobModel
+from operations_automation_hub.models.request import RequestModel
+from operations_automation_hub.repositories.job_repository import JobRepository
+from operations_automation_hub.repositories.request_repository import RequestRepository
+from operations_automation_hub.schemas.job import JobStatus
+from operations_automation_hub.schemas.request import RequestStatus
+from operations_automation_hub.services.request_decision import DecisionReason, ScoringStatus
 
 
 def test_run_job_decisions_task_restores_payload_types():
@@ -101,3 +110,58 @@ def test_run_job_decisions_task_passes_all_requests_to_runner():
         assert set(args) == {request_id_one, request_id_two}
         assert args[request_id_one]["risk_score"] == 85
         assert args[request_id_two]["risk_score"] == 20
+
+
+def make_request(external_request_id: str) -> RequestModel:
+    return RequestModel(
+        request_id=uuid4(),
+        external_request_id=external_request_id,
+        client_name="Тест Тестович",
+        phone="+79001234567",
+        email="mail@mail.com",
+        inn="841827179762",
+        product_type="тест_тип_продукта",
+        amount=Decimal("125000.50"),
+        created_at=datetime(2026, 9, 1, tzinfo=timezone.utc),
+        status=RequestStatus.NEW,
+    )
+
+
+def test_run_job_decisions():
+    job_id = uuid4()
+
+    with SessionLocal() as session:
+        job_repository = JobRepository(session)
+        request_repository = RequestRepository(session)
+
+        job = JobModel(
+            job_id=job_id,
+            status=JobStatus.PENDING,
+            created_at=datetime(2026, 9, 12, 10, 30, tzinfo=timezone.utc),
+        )
+        job_repository.create(job)
+
+        request = make_request(f"TEST-{uuid4()}")
+        request.job_id = job.job_id
+        request_repository.create(request)
+
+        session.commit()
+
+    run_job_decisions_task.run(
+        job_id=str(job_id),
+        checks_by_request_id={
+            str(request.request_id): {
+                "inn_is_valid": True,
+                "risk_score": 85,
+                "scoring_status": ScoringStatus.DECLINED.value,
+            }
+        },
+    )
+
+    with SessionLocal() as session:
+        repository = RequestRepository(session)
+        found = repository.get_by_id(request.request_id)
+
+    assert found is not None
+    assert found.status == RequestStatus.MANUAL_REVIEW
+    assert found.decision_reason == DecisionReason.HIGH_RISK_SCORE
