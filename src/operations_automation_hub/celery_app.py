@@ -37,3 +37,21 @@ def run_job_decisions_task(
         job_id=job_uuid,
         checks_by_request_id=restored_checks,
     )
+
+
+def enqueue_job_decisions(
+    job_id: UUID,
+    checks_by_request_id: dict[UUID, dict],
+) -> str:
+    payload = {}
+    for request_id, checks in checks_by_request_id.items():
+        payload[str(request_id)] = {
+            "inn_is_valid": checks["inn_is_valid"],
+            "risk_score": checks["risk_score"],
+            "scoring_status": checks["scoring_status"].value,
+        }
+    task = run_job_decisions_task.delay(
+        job_id=str(job_id),
+        checks_by_request_id=payload,
+    )
+    return task.id
