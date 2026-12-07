@@ -258,7 +258,9 @@ uv run --locked python -c "from operations_automation_hub.celery_app import smok
 
 ```bash
 uv run --locked python - <<'PY'
-from operations_automation_hub.celery_app import run_job_decisions_task
+from uuid import UUID
+
+from operations_automation_hub.celery_app import enqueue_job_decisions
 from operations_automation_hub.services.request_decision import ScoringStatus
 
 job_id = "REPLACE_WITH_JOB_UUID"
@@ -267,17 +269,17 @@ request_id = "REPLACE_WITH_REQUEST_UUID"
 if job_id.startswith("REPLACE_") or request_id.startswith("REPLACE_"):
     raise SystemExit("Сначала подставьте UUID существующих Job и заявки")
 
-task = run_job_decisions_task.delay(
-    job_id=job_id,
+task_id = enqueue_job_decisions(
+    job_id=UUID(job_id),
     checks_by_request_id={
-        request_id: {
+        UUID(request_id): {
             "inn_is_valid": True,
             "risk_score": 85,
-            "scoring_status": ScoringStatus.DECLINED.value,
+            "scoring_status": ScoringStatus.DECLINED,
         },
     },
 )
-print(task.id)
+print(task_id)
 PY
 ```
 
