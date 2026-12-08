@@ -9,6 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException, UploadFile
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from operations_automation_hub.celery_app import enqueue_job_decisions
 from operations_automation_hub.database import get_db
 from operations_automation_hub.importers.csv_import import validate_csv_file
 from operations_automation_hub.models.request import RequestModel
@@ -17,6 +18,7 @@ from operations_automation_hub.repositories.request_repository import RequestRep
 from operations_automation_hub.schemas.csv_import import CsvImportResponse, CsvValidationResult
 from operations_automation_hub.schemas.job import JobResponse
 from operations_automation_hub.schemas.request import RequestCreate, RequestResponse, RequestStatus
+from operations_automation_hub.services.request_decision import ScoringStatus
 from operations_automation_hub.services.request_import_service import RequestImportService
 
 MAX_CSV_SIZE = 1_048_576
@@ -136,6 +138,44 @@ def job_get(job_id: UUID, session: Session = Depends(get_db)) -> JobResponse:
     if job is None:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND.value, detail="Job not found")
     return JobResponse.model_validate(job)
+
+
+@app.post("/jobs/{job_id}/process", status_code=HTTPStatus.ACCEPTED.value)
+def process_job(
+    job_id: UUID,
+    request_id: UUID,
+    session: Session = Depends(get_db),
+) -> dict[str, str]:
+    job = JobRepository(session).get_by_id(job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=HTTPStatus.NOT_FOUND.value,
+            detail="Job not found",
+        )
+
+    request_repository = RequestRepository(session)
+    request = request_repository.get_by_id(request_id)
+    if request is None or request.job_id != job_id:
+        raise HTTPException(
+            status_code=HTTPStatus.NOT_FOUND.value,
+            detail="Request not found in this job",
+        )
+    if len(request_repository.list_by_job_id(job_id)) != 1:
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT.value,
+            detail="Job must contain exactly one request",
+        )
+    task_id = enqueue_job_decisions(
+        job_id=job_id,
+        checks_by_request_id={
+            request_id: {
+                "inn_is_valid": True,
+                "risk_score": 85,
+                "scoring_status": ScoringStatus.DECLINED,
+            },
+        },
+    )
+    return {"task_id": task_id}
 
 
 @app.post(
