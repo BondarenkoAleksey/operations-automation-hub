@@ -309,6 +309,16 @@ WHERE request_id = '<REQUEST_UUID>';
 - `decision_reason` — `HIGH_RISK_SCORE`;
 - `job_id` — UUID проверяемого Job.
 
+### Отправка одного Job через API
+
+`POST /jobs/{job_id}/process?request_id=<uuid>` принимает Job с одной
+привязанной заявкой и возвращает HTTP `202` с `task_id`.
+`202` означает, что задача принята, а не что обработка завершилась.
+
+Интеграционный тест `test_process_job_returns_accepted` проверяет статус
+и `task_id` с тестовой PostgreSQL. Отправка в очередь подменена:
+тест не проверяет доставку задачи в Redis и её выполнение воркером.
+
 ### CSV-валидация
 
 `POST /imports/csv/validate` — проверка CSV-файла с заявками **без сохранения в базу**.
