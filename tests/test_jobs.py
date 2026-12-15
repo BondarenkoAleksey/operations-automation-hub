@@ -14,6 +14,7 @@ from operations_automation_hub.repositories.job_repository import JobRepository
 from operations_automation_hub.repositories.request_repository import RequestRepository
 from operations_automation_hub.schemas.job import JobStatus
 from operations_automation_hub.schemas.request import RequestStatus
+from operations_automation_hub.services.request_decision import ScoringStatus
 
 pytestmark = pytest.mark.integration
 
@@ -35,6 +36,7 @@ def saved_job():
     finally:
         with SessionLocal.begin() as session:
             session.execute(delete(JobModel).where(JobModel.job_id == job_id))
+
 
 @pytest.fixture()
 def saved_request(saved_job):
@@ -58,9 +60,7 @@ def saved_request(saved_job):
         yield request_id
     finally:
         with SessionLocal.begin() as session:
-            session.execute(
-                delete(RequestModel).where(RequestModel.request_id == request_id)
-            )
+            session.execute(delete(RequestModel).where(RequestModel.request_id == request_id))
 
 
 def test_get_job_returns_saved_job(saved_job):
@@ -93,7 +93,13 @@ def test_process_job_returns_accepted(saved_job, saved_request, monkeypatch):
     job_id = saved_job.job_id
     request_id = saved_request
 
-    def fake_enqueue_job_decisions(*args, **kwargs):
+    # def fake_enqueue_job_decisions(*args, **kwargs):
+    #     return "test-task-id"
+
+    calls = []
+
+    def fake_enqueue_job_decisions(job_id, checks_by_request_id):
+        calls.append((job_id, checks_by_request_id))
         return "test-task-id"
 
     monkeypatch.setattr(
@@ -107,3 +113,12 @@ def test_process_job_returns_accepted(saved_job, saved_request, monkeypatch):
     )
     assert response.status_code == 202, response.text
     assert response.json() == {"task_id": "test-task-id"}
+    assert len(calls) == 1
+    assert calls[0][0] == job_id
+    assert calls[0][1] == {
+        request_id: {
+            "inn_is_valid": True,
+            "risk_score": 85,
+            "scoring_status": ScoringStatus.DECLINED,
+        }
+    }
