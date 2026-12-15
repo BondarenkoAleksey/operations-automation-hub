@@ -20,12 +20,16 @@ def test_run_job_decisions_task_restores_payload_types():
     job_id = uuid4()
     request_id = uuid4()
     with patch("operations_automation_hub.celery_app.run_job_decisions") as runner:
-        run_job_decisions_task.run(job_id=str(job_id),
-                                   checks_by_request_id={str(request_id): {
-                                       "inn_is_valid": True,
-                                       "risk_score": 85,
-                                       "scoring_status": ScoringStatus.DECLINED.value,
-                                   }}, )
+        run_job_decisions_task.run(
+            job_id=str(job_id),
+            checks_by_request_id={
+                str(request_id): {
+                    "inn_is_valid": True,
+                    "risk_score": 85,
+                    "scoring_status": ScoringStatus.DECLINED.value,
+                }
+            },
+        )
         runner.assert_called_once()
 
         args = runner.call_args.kwargs
@@ -78,7 +82,6 @@ def test_run_job_decisions_task_rejects_invalid_payload(
             )
 
         runner.assert_not_called()
-
 
 
 def test_run_job_decisions_task_passes_all_requests_to_runner():

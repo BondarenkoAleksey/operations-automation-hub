@@ -12,16 +12,17 @@ def test_enqueue_job_decisions_task():
     job_id = uuid4()
     request_id_one = uuid4()
     request_id_two = uuid4()
-    checks_by_request_id = {request_id_one: {
-        "inn_is_valid": True,
-        "risk_score": 85,
-        "scoring_status": ScoringStatus.DECLINED,
-    },
+    checks_by_request_id = {
+        request_id_one: {
+            "inn_is_valid": True,
+            "risk_score": 85,
+            "scoring_status": ScoringStatus.DECLINED,
+        },
         request_id_two: {
             "inn_is_valid": True,
             "risk_score": 25,
             "scoring_status": ScoringStatus.DECLINED,
-        }
+        },
     }
 
     with patch.object(run_job_decisions_task, "delay") as delay_mock:
