@@ -1,301 +1,219 @@
 # Operations Automation Hub
 
-Учебный Python Backend-проект: внутренняя платформа для автоматизации первичной обработки операционных заявок.
+Учебный backend-проект на Python для автоматизации первичной обработки операционных заявок.
 
-## Цель проекта
+Сервис принимает заявки через REST API и CSV-файлы, валидирует данные, исключает дубликаты при импорте и сохраняет заявки в PostgreSQL. Фоновая обработка на базе Celery и Redis применяет бизнес-правила и сохраняет решение по каждой заявке.
 
-Система будет принимать CSV/XLSX-файлы с синтетическими заявками, валидировать их, сохранять данные в PostgreSQL и запускать фоновую обработку через внешние mock-интеграции.
+Все примеры и тестовые сценарии используют синтетические данные.
 
-Проект не использует реальные персональные, банковские или чувствительные данные.
+## Реализованная функциональность
 
-## Технологии
+- Создание и получение отдельных заявок через REST API.
+- Валидация CSV с отчётом об ошибках и повторяющихся идентификаторах.
+- Частичный импорт CSV с сохранением новых валидных заявок и созданием связанного Job.
+- Асинхронный запуск обработки Job через Celery.
+- Определение статуса заявки и причины решения по результатам проверок.
+- Управление схемой БД через Alembic, логирование и автоматизированные тесты.
 
-- Python 3.12
-- uv
-- pytest
-- Ruff
-- FastAPI
-- PostgreSQL
-- SQLAlchemy
-- Alembic
-- Docker
-- Docker Compose
+## Технологический стек
 
-Стек будет расширяться постепенно: Redis, Celery, интеграции и мониторинг.
+| Область | Технологии |
+| --- | --- |
+| Язык и управление зависимостями | Python 3.12, uv |
+| REST API и валидация | FastAPI, Uvicorn, Pydantic |
+| Хранение данных | PostgreSQL 17, SQLAlchemy 2, psycopg, Alembic |
+| Фоновая обработка | Celery, Redis 7 |
+| Локальная инфраструктура | Docker, Docker Compose |
+| Качество кода | pytest, Ruff |
 
-## Подготовка окружения
+## Архитектура
 
-Установить зависимости и создать виртуальное окружение:
-
-```bash
-uv sync
+```mermaid
+flowchart TD
+    Client["Клиент REST API"] --> API["FastAPI"]
+    API --> CSV["CSV-валидация"]
+    CSV --> Import["RequestImportService"]
+    API --> Repo["Репозитории"]
+    Import --> Repo
+    Repo --> DB[("PostgreSQL")]
+    API --> Redis[("Redis Broker")]
+    Redis --> Worker["Celery Worker"]
+    Worker --> Decision["JobDecisionService / RequestDecisionService"]
+    Decision --> Repo
 ```
 
-Проверить версию Python, используемую проектом:
+При импорте CSV новые заявки сохраняются со статусом `NEW` и привязываются к Job со статусом `PENDING`. Запуск обработки передаёт идентификатор Job и результаты проверок в очередь. Воркер применяет бизнес-правила и сохраняет статус и причину решения в PostgreSQL.
+
+## Быстрый старт
+
+Для запуска необходимы uv, Docker с Docker Compose и запущенный Docker Engine (например, Docker Desktop).
+
+Все команды выполняются из корня проекта.
+
+### 1. Подготовить окружение
 
 ```bash
+uv sync --locked
 uv run python --version
+test -f .env || cp .env.example .env
 ```
 
-## Проверки качества
+Проверьте согласованность настроек PostgreSQL в `.env`.
 
-Запустить тесты:
+| Переменная | Назначение |
+| --- | --- |
+| `POSTGRES_HOST` | `127.0.0.1` при запуске API на хосте |
+| `POSTGRES_PORT` | `55432` — опубликованный порт PostgreSQL |
+| `POSTGRES_DB` | `operations_automation_hub` |
+| `POSTGRES_USER` | `operations_user` |
+| `POSTGRES_PASSWORD` | Локальный пароль PostgreSQL |
+| `CELERY_BROKER_URL` | Переменная окружения процесса, по умолчанию `redis://127.0.0.1:6379/0` |
+
+Настройки PostgreSQL загружаются из `.env` или окружения. При изменении адреса Redis установите `CELERY_BROKER_URL` в окружении API, воркера и отправителя задачи. Файл `.env` исключён из Git.
+
+### 2. Запустить PostgreSQL и Redis
 
 ```bash
-uv run pytest
+docker compose up -d --wait postgres
+uv run --locked alembic upgrade head
+docker run --rm -d --name oah-redis -p 127.0.0.1:6379:6379 redis:7-alpine
+docker exec oah-redis redis-cli ping
 ```
-По умолчанию `uv run pytest` запускает тесты без внешней инфраструктуры.
 
-Integration-тесты требуют запущенного PostgreSQL и применённой схемы БД:
+Ожидаемый ответ Redis — `PONG`. Docker Compose управляет PostgreSQL, Redis запускается отдельным контейнером.
+
+### 3. Запустить Celery worker
+
+Выполните команду в отдельном терминале.
 
 ```bash
-docker compose up -d postgres
-uv run alembic upgrade head
-uv run pytest -m integration
-```
-
-Проверить текущую revision Alembic:
-
-```bash
-uv run alembic current
-```
-
-Проверить код линтером:
-
-```bash
-uv run ruff check .
-```
-
-Проверить форматирование:
-
-```bash
-uv run ruff format --check .
-```
-
-Применить автоматическое форматирование:
-
-```bash
-uv run ruff format .
-```
-
-## Дополнительно
-
-### Как создать `.env`
-
-Создайте локальный файл переменных окружения на основе шаблона:
-
-```bash
-cp .env.example .env
-```
-При необходимости измените значение `POSTGRES_PASSWORD` в локальном файле `.env`. Файл `.env` не должен попадать в Git.
-
-### Как поднять PostgreSQL
-
-Перед запуском установите и запустите Docker Desktop
-
-Проверить итоговую конфигурацию Docker Compose:
-
-```bash
-docker compose config
-```
-Запустить PostgreSQL в фоновом режиме:
-
-```bash
-docker compose up -d
-```
-или для повторного запуска
-
-```bash
-docker compose start postgres
-```
-
-Проверить статус
-
-```bash
-docker compose ps
-```
-
-Проверка готовности через pg_isready
-
-```bash
-docker compose exec postgres pg_isready -U operations_user -d operations_automation_hub
-```
-
-Посмотреть логи
-
-```bash
-docker compose logs postgres
-```
-
-Остановить контейнер, без его удаления
-
-```bash
-docker compose stop
-```
-
-Удалить контейнер (останавливает и удаляет контейнеры и сеть проекта, но сохраняет named volume `postgres_data` и данные PostgreSQL)
-
-```bash
-docker compose down
-```
-
-Удалить контейнер (дополнительно удаляет named volume, поэтому локальная база будет полностью очищена)
-
-```bash
-docker compose down -v
-```
-
-#### Восстановление локальной БД после `docker compose down -v`
-
-> `docker compose down -v` удаляет named volume `postgres_data`.
-> Для этого учебного проекта это допустимо только для локальной БД с синтетическими данными.
-> После удаления volume PostgreSQL запускается с чистой БД без таблиц и Alembic revision.
-
-Чтобы восстановить локальную схему БД:
-
-```bash
-docker compose up -d postgres
-docker compose ps
-uv run alembic upgrade head
-uv run alembic current
-uv run pytest -m integration
-```
-
-Ожидаемый результат `uv run alembic current` — текущая последняя Alembic revision с отметкой `(head)`.
-
-Подключиться к БД + SQL-команда для проверки
-
-```bash
-docker compose exec postgres psql -U operations_user -d operations_automation_hub -c "SELECT current_database(), current_user;"
-```
-
-#### PostgreSQL работает в Docker, но Python получает `Connection refused`
-
-Если контейнер имеет статус `healthy`, но Python/FastAPI, запущенный на macOS, не подключается к `127.0.0.1:55432`, проверь публикацию порта:
-
-```bash
-docker compose ps
-docker compose port postgres 5432
-```
-
-В выводе `docker compose ps` должен быть опубликованный порт, похожий на:
-
-```text
-127.0.0.1:55432->5432/tcp
-```
-
-Если отображается только:
-
-```text
-5432/tcp
-```
-
-Если порт не опубликован, PostgreSQL доступен внутри Docker network,
-но приложение, запущенное на хост-машине, не сможет подключиться
-к нему через 127.0.0.1:55432.
-
-Для пересоздания контейнера без удаления named volume:
-
-```bash
-docker compose up -d --force-recreate postgres
-```
-
-### PostgreSQL: важные моменты
-
-- Локальные переменные PostgreSQL лежат в `.env`.
-- `.env` создаётся на основе `.env.example`.
-- `.env` не коммитится.
-- При запуске FastAPI на хосте используйте `POSTGRES_HOST=127.0.0.1` и `POSTGRES_PORT=55432`.
-- Когда FastAPI будет запущен в Docker Compose, hostname будет `postgres` — имя Compose-сервиса.
-- Внутри Docker-контейнера `localhost` указывает на сам контейнер FastAPI, а не на PostgreSQL.
-
-### Локальная проверка Celery
-Проверка подтверждает доставку и выполнение пробной задачи через Redis и Celery. Она не запускает обработку Job и не требует PostgreSQL.
-- Запустить Redis
-```bash
-docker run --rm -d --name oah-redis-smoke -p 127.0.0.1:6379:6379 redis:7-alpine
-docker exec oah-redis-smoke redis-cli ping
-```
-Ожидаемый ответ Redis — PONG.
-
-- Запустить воркер в первом терминале.
-```bash
-uv run --locked celery \
-  -A operations_automation_hub.celery_app:celery_app \
+uv run --locked celery -A operations_automation_hub.celery_app:celery_app \
   worker --loglevel=INFO --pool=solo
 ```
 
-- Во втором терминале проверь, какие задачи зарегистрированы у воркера. Используй тот же `CELERY_BROKER_URL`, что и при запуске воркера.
+### 4. Запустить API
+
+Запустите сервер в другом терминале.
 
 ```bash
-uv run --locked celery \
-  -A operations_automation_hub.celery_app:celery_app \
-  inspect registered
+uv run --locked uvicorn operations_automation_hub.main:app \
+  --reload --host 127.0.0.1 --port 8000 --log-config logging.json
 ```
 
-В ответе воркера должны быть две задачи:
-
-```text
-* operations_automation_hub.celery_app.run_job_decisions_task
-* operations_automation_hub.celery_app.smoke_task
-```
-
-Этот список подтверждает, что воркер знает обе задачи. Команда не запускает ни одну из них и не проверяет запись в PostgreSQL.
+Проверьте доступность API.
 
 ```bash
-uv run --locked python -c "from operations_automation_hub.celery_app import smoke_task; print(smoke_task.delay().id)"
+curl -sS http://127.0.0.1:8000/health
 ```
-Вывод отправителя — ID задачи, а признак успеха — succeeded ...: 'PONG' с тем же ID в логе воркера.
 
-- Нажать Ctrl+C в терминале воркера, затем выполнить docker stop oah-redis-smoke. Из-за --rm контейнер удалится, поэтому для следующей проверки нужно снова выполнить docker run, а не docker start.
+Ожидаемый ответ — `{"status":"ok"}`. Эндпоинт проверяет доступность API. Состояние PostgreSQL и Redis проверяется отдельно.
 
-### Отправка одного Job через Celery
+- [Swagger UI](http://127.0.0.1:8000/docs)
+- [OpenAPI JSON](http://127.0.0.1:8000/openapi.json)
 
-Пример предназначен только для локальной БД с синтетическими данными.
-Перед запуском подставьте UUID существующего Job и UUID заявки,
-которая принадлежит этому Job. У отправителя и воркера должен быть
-одинаковый `CELERY_BROKER_URL`, а воркер должен быть настроен на эту БД.
+## REST API
+
+| Метод | Эндпоинт | Назначение |
+| --- | --- | --- |
+| GET | `/` | Приветственное сообщение |
+| GET | `/health` | Проверка доступности API |
+| POST | `/requests` | Создание заявки |
+| GET | `/requests/{request_id}` | Получение заявки по UUID |
+| POST | `/imports/csv/validate` | Валидация CSV без сохранения |
+| POST | `/imports/csv` | Импорт заявок в PostgreSQL |
+| GET | `/jobs/{job_id}` | Получение Job по UUID |
+| POST | `/jobs/{job_id}/process?request_id=<uuid>` | Запуск фоновой обработки Job с одной заявкой |
+
+Создание отдельной заявки возвращает HTTP 201. При повторном `external_request_id` API возвращает HTTP 409.
+
+### CSV-валидация и импорт
+
+Оба эндпоинта принимают multipart-поле `file` с CSV в кодировке UTF-8 размером до 1 MiB. CSV должен содержать следующие столбцы.
+
+```csv
+external_request_id,client_name,phone,email,inn,product_type,amount,created_at
+```
+
+Валидируйте [тестовый файл](examples/csv/validation_demo.csv).
 
 ```bash
-uv run --locked python - <<'PY'
-from uuid import UUID
-
-from operations_automation_hub.celery_app import enqueue_job_decisions
-from operations_automation_hub.services.request_decision import ScoringStatus
-
-job_id = "REPLACE_WITH_JOB_UUID"
-request_id = "REPLACE_WITH_REQUEST_UUID"
-
-if job_id.startswith("REPLACE_") or request_id.startswith("REPLACE_"):
-    raise SystemExit("Сначала подставьте UUID существующих Job и заявки")
-
-task_id = enqueue_job_decisions(
-    job_id=UUID(job_id),
-    checks_by_request_id={
-        UUID(request_id): {
-            "inn_is_valid": True,
-            "risk_score": 85,
-            "scoring_status": ScoringStatus.DECLINED,
-        },
-    },
-)
-print(task_id)
-PY
+curl -sS -F 'file=@examples/csv/validation_demo.csv;type=text/csv' \
+  http://127.0.0.1:8000/imports/csv/validate
 ```
 
-Команда выводит ID задачи Celery, а не ID Job и не результат обработки.
-По этому ID найдите выполнение задачи в логе воркера. Результат обработки
-заявки проверяется отдельно в PostgreSQL.
+HTTP 200 содержит две валидные записи (включая дубликаты), одну ошибку суммы в записи №4 и повторяющийся идентификатор `DEMO-001`. Результат включает `valid_records`, `issues` и `duplicate_request_ids`.
 
+Импортируйте одну валидную заявку.
 
-#### Критерий успешной сквозной проверки
+```bash
+curl -sS -F 'file=@-;filename=requests.csv;type=text/csv' \
+  http://127.0.0.1:8000/imports/csv <<'CSV'
+external_request_id,client_name,phone,email,inn,product_type,amount,created_at
+CSV-DEMO-001,Тестовый клиент,+70000000001,operator@example.test,000000000001,LOAN,125000.50,2026-10-10T10:00:00
+CSV
+```
 
-Сквозная проверка считается успешной, если выполнены все условия:
+При первом импорте в чистую БД ожидается `imported_count: 1` и Job со статусом `PENDING`. При повторном запросе — `imported_count: 0` и `existing_request_ids: ["CSV-DEMO-001"]`.
 
-- Job и связанная с ним заявка заранее сохранены в PostgreSQL (`COMMIT` выполнен до отправки задачи).
-- Celery worker подключён к тому же Redis broker и PostgreSQL, что и отправитель.
-- В логе worker есть запись `succeeded` с тем же ID задачи Celery, который вывел отправитель.
-- После выполнения задачи результат заявки подтверждён отдельным запросом к PostgreSQL:
+| Поле ответа импорта | Значение |
+| --- | --- |
+| `job` | Созданный Job или `null`, если новых заявок нет |
+| `imported_count` | Количество сохранённых заявок |
+| `issues` | Ошибки валидации полей с номерами записей |
+| `duplicate_request_ids` | Повторяющиеся ID среди валидных записей |
+| `existing_request_ids` | ID уникальных валидных заявок, уже сохранённых в БД |
+
+При импорте исключаются все записи с повторяющимся ID в файле и заявки, которые уже существуют в БД. Если подходящих заявок нет, импорт возвращает HTTP 200 с `job: null` и `imported_count: 0`. Новые записи и Job сохраняются в одной транзакции.
+
+Общие HTTP-статусы для обоих эндпоинтов.
+
+| Статус | Значение |
+| --- | --- |
+| 200 | Файл обработан. Ошибки отдельных записей возвращаются в результате |
+| 400 | Ошибка структуры CSV, парсинга или кодировки |
+| 413 | Размер файла превышает 1 MiB |
+| 422 | Отсутствует файл или нарушен контракт запроса |
+
+Ограничение размера применяется после приёма multipart-загрузки.
+
+## Бизнес-логика
+
+Правила в [decide_request](src/operations_automation_hub/services/request_decision.py) применяются в приведённом ниже порядке. Первое выполненное условие определяет решение.
+
+| Условие | Статус заявки | Причина |
+| --- | --- | --- |
+| Проверка ИНН не пройдена | `REJECTED` | `INVALID_INN` |
+| Risk Score ≥ 80 | `MANUAL_REVIEW` | `HIGH_RISK_SCORE` |
+| Отрицательный скоринг | `REJECTED` | `SCORING_DECLINED` |
+| Сумма > 500 000 | `MANUAL_REVIEW` | `HIGH_AMOUNT` |
+| Остальные случаи | `APPROVED` | `AUTOMATIC_APPROVAL` |
+
+## Демонстрация фоновой обработки
+
+После выполнения быстрого старта создайте Job с одной синтетической заявкой.
+
+```bash
+uv run --locked python scripts/seed_job_demo.py
+```
+
+Скрипт сохранит обе записи и выведет `JOB_UUID` и `REQUEST_UUID`. Подставьте эти значения в запрос.
+
+```bash
+curl -sS -X POST -w '\nHTTP %{http_code}\n' \
+  'http://127.0.0.1:8000/jobs/<JOB_UUID>/process?request_id=<REQUEST_UUID>'
+```
+
+Ожидаемый ответ — HTTP 202 и `task_id`. Дождитесь сообщения `succeeded` с этим ID в логе воркера и проверьте заявку.
+
+```bash
+curl -sS 'http://127.0.0.1:8000/requests/<REQUEST_UUID>'
+```
+
+Ожидаемый статус — `MANUAL_REVIEW`. Причину решения можно проверить в PostgreSQL.
+
+```bash
+docker compose exec postgres psql -U operations_user -d operations_automation_hub
+```
 
 ```sql
 SELECT request_id, status, decision_reason, job_id
@@ -303,154 +221,84 @@ FROM requests
 WHERE request_id = '<REQUEST_UUID>';
 ```
 
-Для проверки с `risk_score = 85` и `inn_is_valid = True` ожидаются:
+Ожидаемые значения — `MANUAL_REVIEW` и `HIGH_RISK_SCORE` (эндпоинт передаёт фиксированный Risk Score 85, успешную проверку ИНН и отрицательный скоринг). UUID Job должен совпадать с выведенным скриптом. Для выхода из psql используйте `\q`.
 
-- `status` — `MANUAL_REVIEW`;
-- `decision_reason` — `HIGH_RISK_SCORE`;
-- `job_id` — UUID проверяемого Job.
+## Тестирование и качество кода
 
-### Отправка одного Job через API
-
-`POST /jobs/{job_id}/process?request_id=<uuid>` принимает Job с одной
-привязанной заявкой и возвращает HTTP `202` с `task_id`.
-`202` означает, что задача принята, а не что обработка завершилась.
-
-Интеграционный тест `test_process_job_returns_accepted` использует тестовую
-PostgreSQL и проверяет HTTP `202`, `task_id` в ответе и аргументы,
-с которыми эндпоинт вызывает `enqueue_job_decisions`. Отправка в очередь
-подменена: тест не проверяет доставку задачи в Redis и её выполнение воркером.
-
-Для локальной проверки подставьте UUID сохранённого Job и его единственной
-синтетической заявки. Перед запросом запустите API и Celery worker;
-оба должны использовать один и тот же Redis broker и одну и ту же локальную базу PostgreSQL.
+Для всех тестов подготовьте `.env` на основе `.env.example`.
 
 ```bash
-curl -sS -X POST \
-  -w '\nHTTP %{http_code}\n' \
-  'http://127.0.0.1:8000/jobs/<JOB_UUID>/process?request_id=<REQUEST_UUID>'
+uv run --locked pytest
+uv run --locked ruff check .
+uv run --locked ruff format --check .
 ```
 
-Ожидаемый ответ — HTTP `202` и `task_id`. Для сквозной проверки найдите
-этот ID в логе воркера и проверьте результат заявки в PostgreSQL по
-критериям из предыдущего раздела.
-
-### CSV-валидация
-
-`POST /imports/csv/validate` — проверка CSV-файла с заявками **без сохранения в базу**.
-Endpoint принимает multipart-файл и возвращает результат проверки: какие заявки
-корректны, какие поля содержат ошибки и какие `external_request_id` повторяются.
-Это не импорт в PostgreSQL и не создание Job — только валидация.
-
-Ожидаемый результат: HTTP 200; две валидные заявки в исходном порядке;
-одна ошибка суммы у записи №4; один повторяющийся ID (`DEMO-001`).
-
-#### Пример
-
-Синтетический пример: [examples/csv/validation_demo.csv](examples/csv/validation_demo.csv).
+По умолчанию pytest исключает тесты с маркером `integration`. Сейчас один тест, `tests/test_celery_app.py::test_run_job_decisions`, использует PostgreSQL без этого маркера. До исправления маркировки используйте следующую команду для запуска тестов без работающей БД.
 
 ```bash
-curl -sS \
-  -F "file=@examples/csv/validation_demo.csv;type=text/csv" \
-  -w '\nHTTP %{http_code}\n' \
-  http://127.0.0.1:8000/imports/csv/validate
+uv run --locked pytest -k 'not test_run_job_decisions or test_run_job_decisions_task'
 ```
 
-### Поля результата
-
-| Поле | Значение |
-|---|---|
-| `valid_records` | Заявки, прошедшие проверку полей, в исходном порядке (включая повторяющиеся) |
-| `issues` | Ошибки полей заявок: номер записи (`record_number`, заголовок — №1), имя поля, сообщение, код типа ошибки |
-| `duplicate_request_ids` | Повторяющиеся `external_request_id` среди валидных заявок, отсортированные, без повторов |
-
-### HTTP-статусы
-
-| Статус | Значение |
-|---|---|
-| 200 | Файл проверен; ошибки отдельных заявок и дубли находятся в результате |
-| 400 | Ошибка структуры, CSV-парсера или кодировки UTF-8 |
-| 413 | Содержимое файла превышает 1 MiB |
-| 422 | Отсутствует обязательный файл либо нарушен контракт входного запроса |
-
-### Ограничения
-
-- Принимается только CSV в кодировке UTF-8.
-- Endpoint ничего не сохраняет в БД и не создаёт Job.
-- Повторяющиеся заявки остаются в `valid_records`.
-  В `duplicate_request_ids` перечислены только их идентификаторы.
-- Размер проверяется после приёма multipart-загрузки и не защищает сервер
-  от большого HTTP-запроса на уровне веб-сервера.
-
-### CSV-импорт: только существующие заявки
-
-Если CSV содержит одну валидную заявку с `external_request_id`,
-который уже существует в PostgreSQL, импорт возвращает HTTP 200:
-
-- `job` — `null`: новая задача обработки не создаётся;
-- `imported_count` — `0`: новая заявка не сохраняется;
-- `existing_request_ids` содержит идентификатор существующей заявки;
-- `issues` и `duplicate_request_ids` — пустые списки.
-
-Количество заявок и задач в БД не меняется.
-Существующая заявка без связи с Job остаётся без этой связи.
-
-Сценарий покрыт интеграционным тестом
-`test_csv_import_only_existing_records_creates_nothing`.
-
-### Полезная информация
-
-Запуск uvicorn на 8000 порте с автоперезагрузкой.
+Интеграционные тесты запускайте на локальной БД с синтетическими данными после запуска PostgreSQL и применения миграций.
 
 ```bash
-uv run uvicorn operations_automation_hub.main:app \
-  --reload \
-  --host 127.0.0.1 \
-  --port 8000 \
-  --log-config logging.json
-```
-Команду нужно выполнять из корня проекта. Файл `logging.json` настраивает
-текстовый вывод логов приложения и Uvicorn в stderr с порогом INFO.
-После изменения конфигурации перезапустите сервер.
-
-Для обычной остановки сервера нажми `Ctrl+C` в терминале, где он запущен.
-
-Поиск процессов, слушающих 8000 порт.
-
-```bash
-lsof -nP -iTCP:8000 -sTCP:LISTEN
+uv run --locked pytest -m integration
 ```
 
-Завершить процесс.
+Тесты с маркером `integration` проверяют работу с PostgreSQL. Тест эндпоинта обработки Job подменяет отправку задачи в очередь. Сквозная демонстрация выше проверяет также Redis и Celery worker.
+
+## Структура проекта
+
 ```text
-kill PID
+src/operations_automation_hub/
+├── main.py           # REST API
+├── core/             # Настройки
+├── schemas/          # Pydantic-схемы
+├── models/           # SQLAlchemy-модели
+├── repositories/     # Доступ к данным
+├── importers/        # Парсинг и валидация CSV
+├── services/         # Импорт и бизнес-правила
+├── database.py       # Подключение и сессии SQLAlchemy
+├── celery_app.py     # Celery и постановка задач
+└── job_runner.py     # Выполнение обработки в транзакции
+alembic/              # Миграции БД
+tests/                # Автоматизированные тесты
+examples/             # Примеры CSV и логирования
+scripts/              # Подготовка демонстрационных данных
 ```
 
-Аварийное завершение всех процессов, в командной строке которых встречается `uvicorn`.
-
-Использовать только если обычная остановка не помогла.
-Команда может затронуть серверы других проектов и не позволяет выполнить
-штатную очистку ресурсов.
+## Управление локальным окружением
 
 ```bash
-pkill -9 -f uvicorn
+docker compose ps
+docker compose logs postgres
+uv run --locked alembic current
 ```
 
-## Текущий статус
+При проблемах подключения проверьте публикацию порта командой `docker compose port postgres 5432`. Ожидаемый адрес — `127.0.0.1:55432`.
 
-Этап 0: настройка Python-проекта, uv, pytest и Ruff.
+Для проверки регистрации задач и доставки сообщения можно использовать работающий воркер.
 
-Этап 1: минимальный FastAPI: эндпоинты GET и POST, первые тесты, Pydantic схемы, запуск Uvicorn
+```bash
+uv run --locked celery -A operations_automation_hub.celery_app:celery_app inspect registered
+uv run --locked python -c "from operations_automation_hub.celery_app import smoke_task; print(smoke_task.delay().id)"
+```
 
-Этап 2: PostgreSQL и SQLAlchemy
+Воркер должен вывести `succeeded` и результат `PONG` с ID отправленной задачи.
 
-Этап 3. Selery и Redis
+Для остановки API и воркера нажмите Ctrl+C в соответствующих терминалах. Затем остановите инфраструктуру.
 
-### Применение решения к заявке
+```bash
+docker stop oah-redis
+docker compose stop postgres
+```
 
-Реализован `RequestDecisionService`: сервис получает сохранённую заявку,
-вычисляет бизнес-решение на основе её суммы и переданных результатов
-проверок, затем обновляет статус и причину решения через репозиторий.
+`docker compose down` удаляет контейнер PostgreSQL и сохраняет данные в volume. `docker compose down -v` удаляет также локальные данные. После пересоздания БД выполните `uv run --locked alembic upgrade head`.
 
-Сценарий для суммы `500000.01` покрыт интеграционным тестом:
-при благоприятных результатах остальных проверок заявка получает
-`MANUAL_REVIEW` с причиной `HIGH_AMOUNT`.
+## Текущие ограничения и планы
+
+- Поддерживается CSV. Поддержка XLSX запланирована.
+- Эндпоинт обработки принимает Job ровно с одной заявкой. Многозаявочная обработка реализована на уровне сервиса.
+- Результаты проверок для запуска через API пока фиксированы. Планируются внешние mock-интеграции.
+- Воркер обновляет статусы заявок. Переходы Job между статусами ещё предстоит реализовать.
+- Планируется развитие мониторинга и покрытия сквозных сценариев.
