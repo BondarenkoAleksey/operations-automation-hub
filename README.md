@@ -233,11 +233,7 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```
 
-По умолчанию pytest исключает тесты с маркером `integration`. Сейчас один тест, `tests/test_celery_app.py::test_run_job_decisions`, использует PostgreSQL без этого маркера. До исправления маркировки используйте следующую команду для запуска тестов без работающей БД.
-
-```bash
-uv run --locked pytest -k 'not test_run_job_decisions or test_run_job_decisions_task'
-```
+По умолчанию pytest исключает тесты с маркером `integration`. Для запуска этого набора тестов достаточно настроенного `.env`. PostgreSQL и Redis запускать не требуется.
 
 Интеграционные тесты запускайте на локальной БД с синтетическими данными после запуска PostgreSQL и применения миграций.
 
