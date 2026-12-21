@@ -4,6 +4,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import delete
 
 from operations_automation_hub.celery_app import run_job_decisions_task
 from operations_automation_hub.database import SessionLocal
@@ -130,41 +131,41 @@ def make_request(external_request_id: str) -> RequestModel:
     )
 
 
+@pytest.mark.integration
 def test_run_job_decisions():
     job_id = uuid4()
+    request = make_request(f"TEST-{uuid4()}")
+    request_id = request.request_id
+    request.job_id = job_id
 
-    with SessionLocal() as session:
-        job_repository = JobRepository(session)
-        request_repository = RequestRepository(session)
+    try:
+        with SessionLocal.begin() as session:
+            job = JobModel(
+                job_id=job_id,
+                status=JobStatus.PENDING,
+                created_at=datetime(2026, 9, 12, 10, 30, tzinfo=timezone.utc),
+            )
+            JobRepository(session).create(job)
+            RequestRepository(session).create(request)
 
-        job = JobModel(
-            job_id=job_id,
-            status=JobStatus.PENDING,
-            created_at=datetime(2026, 9, 12, 10, 30, tzinfo=timezone.utc),
+        run_job_decisions_task.run(
+            job_id=str(job_id),
+            checks_by_request_id={
+                str(request_id): {
+                    "inn_is_valid": True,
+                    "risk_score": 85,
+                    "scoring_status": ScoringStatus.DECLINED.value,
+                }
+            },
         )
-        job_repository.create(job)
 
-        request = make_request(f"TEST-{uuid4()}")
-        request.job_id = job.job_id
-        request_repository.create(request)
+        with SessionLocal() as session:
+            found = RequestRepository(session).get_by_id(request_id)
 
-        session.commit()
-
-    run_job_decisions_task.run(
-        job_id=str(job_id),
-        checks_by_request_id={
-            str(request.request_id): {
-                "inn_is_valid": True,
-                "risk_score": 85,
-                "scoring_status": ScoringStatus.DECLINED.value,
-            }
-        },
-    )
-
-    with SessionLocal() as session:
-        repository = RequestRepository(session)
-        found = repository.get_by_id(request.request_id)
-
-    assert found is not None
-    assert found.status == RequestStatus.MANUAL_REVIEW
-    assert found.decision_reason == DecisionReason.HIGH_RISK_SCORE
+            assert found is not None
+            assert found.status == RequestStatus.MANUAL_REVIEW
+            assert found.decision_reason == DecisionReason.HIGH_RISK_SCORE
+    finally:
+        with SessionLocal.begin() as session:
+            session.execute(delete(RequestModel).where(RequestModel.request_id == request_id))
+            session.execute(delete(JobModel).where(JobModel.job_id == job_id))
