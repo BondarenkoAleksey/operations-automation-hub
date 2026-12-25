@@ -299,4 +299,4 @@ docker compose stop postgres
 - Воркер обновляет статусы заявок. Переходы Job между статусами ещё предстоит реализовать.
 - Планируется развитие мониторинга и покрытия сквозных сценариев.
 
-TO BE CONTINUED
+THE CONTINUATION WILL BE IN THE NEW YEAR
